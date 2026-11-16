@@ -1,0 +1,10 @@
+target/
+runs/
+logs/
+dist/
+build-input/
+.idea/
+*.iml
+.env
+config.local.properties
+key.bin

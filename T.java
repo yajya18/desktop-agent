@@ -1,0 +1,1 @@
+public class T { public static void main(String[] a) throws Exception { java.awt.Robot r = new java.awt.Robot(); r.mouseMove(500,500); Thread.sleep(100); System.out.println(java.awt.MouseInfo.getPointerInfo().getLocation()); } }

@@ -1,0 +1,17 @@
+[
+  {
+    "reason": "Clicking something",
+    "actions": [
+      {
+        "type": "CLICK_MARK",
+        "mark": 50,
+        "offsetX": 0.0,
+        "offsetY": 0.0
+      },
+      {
+        "type": "DONE",
+        "message": "Clicked it"
+      }
+    ]
+  }
+]

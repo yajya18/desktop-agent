@@ -1,0 +1,28 @@
+[
+  {
+    "reason": "Opening Notepad",
+    "actions": [
+      {
+        "type": "LAUNCH_APP",
+        "app": "notepad"
+      },
+      {
+        "type": "WAIT",
+        "seconds": 1.0
+      }
+    ]
+  },
+  {
+    "reason": "Typing email",
+    "actions": [
+      {
+        "type": "TYPE_TEXT",
+        "text": "hello@example.com"
+      },
+      {
+        "type": "DONE",
+        "message": "Typed email"
+      }
+    ]
+  }
+]
