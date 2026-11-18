@@ -6,17 +6,18 @@ public class Main {
     public static void main(String[] args) {
         System.setProperty("java.awt.headless", "false");
         
-        java.io.File tmpDir = new java.io.File(System.getenv("APPDATA") + "\\DesktopAgent\\tmp");
+        java.io.File tmpDir = com.agent.config.AppPaths.tmpDir();
         if (!tmpDir.exists()) tmpDir.mkdirs();
         System.setProperty("java.io.tmpdir", tmpDir.getAbsolutePath());
 
-        // Simple hack to let tests or first run pass without key for Phase 0
-        // But the spec says "fail fast with a clear message".
-        // To allow 'java -jar target/desktop-agent.jar --help' to run without GEMINI_API_KEY,
-        // we should intercept --help early.
-        
         if (shouldLaunchGui(args)) {
-            AppConfig config = AppConfig.load(args);
+            AppConfig config = null;
+            try {
+                config = AppConfig.load(args);
+            } catch (IllegalArgumentException e) {
+                // Still open the GUI so the user can fix it in Settings; Start re-checks the config
+                javax.swing.JOptionPane.showMessageDialog(null, e.getMessage(), "Invalid Configuration", javax.swing.JOptionPane.ERROR_MESSAGE);
+            }
             startGui(config, args);
             return;
         }
@@ -120,10 +121,13 @@ public class Main {
                         System.out.println("No key found to check.");
                         return;
                     }
-                    java.net.http.HttpClient client = java.net.http.HttpClient.newHttpClient();
+                    java.net.http.HttpClient client = java.net.http.HttpClient.newBuilder()
+                            .connectTimeout(java.time.Duration.ofSeconds(10))
+                            .build();
                     java.net.http.HttpRequest req = java.net.http.HttpRequest.newBuilder()
                             .uri(java.net.URI.create("https://generativelanguage.googleapis.com/v1beta/models"))
                             .header("x-goog-api-key", apiKey)
+                            .timeout(java.time.Duration.ofSeconds(30))
                             .GET()
                             .build();
                     java.net.http.HttpResponse<String> res = client.send(req, java.net.http.HttpResponse.BodyHandlers.ofString());
@@ -179,8 +183,13 @@ public class Main {
         
         com.agent.core.ConsoleListener listener = new com.agent.core.ConsoleListener();
         com.agent.core.AgentController controller = new com.agent.core.AgentController(config, guard, engine, listener);
-        controller.runTask(task);
-        System.exit(0);
+        AgentResult result = controller.runTask(task);
+        System.exit(exitCodeFor(result));
+    }
+
+    /** 0 when the task finished (or the dry run completed), 1 for every other outcome. */
+    static int exitCodeFor(AgentResult result) {
+        return (result == AgentResult.DONE || result == AgentResult.DRY_RUN_COMPLETE) ? 0 : 1;
     }
 
     private static void handleInteractiveMode(AppConfig config) {
@@ -201,6 +210,10 @@ public class Main {
         java.util.Scanner scanner = new java.util.Scanner(System.in);
         while (true) {
             System.out.print("\nTask> ");
+            if (!scanner.hasNextLine()) { // Ctrl+Z / end of input
+                System.out.println("\nGoodbye.");
+                break;
+            }
             String task = scanner.nextLine().trim();
             if (task.isEmpty()) continue;
             if (task.equalsIgnoreCase("exit")) {
@@ -449,12 +462,16 @@ public class Main {
                 config.maxIterations(), config.maxTotalActions(), config.timeoutSeconds()
         );
         guard.initialize();
+        if (!config.dryRun() && !guard.isRegistered()) {
+            System.err.println("ERROR: Global hotkey could not be registered, so the panic test cannot run.");
+            System.exit(1);
+        }
         guard.startTask();
-        
+
         com.agent.executor.OsExecutionEngine engine = new com.agent.executor.OsExecutionEngine(
                 guard, config.appAllowlist(), config.dryRun()
         );
-        
+
         System.out.println("Moving mouse in a slow pattern for 30 seconds. Press Ctrl+Alt+Shift+Q to stop.");
         try {
             int cx = 500, cy = 500;
@@ -479,12 +496,16 @@ public class Main {
                 config.maxIterations(), config.maxTotalActions(), config.timeoutSeconds()
         );
         guard.initialize();
+        if (!config.dryRun() && !guard.isRegistered()) {
+            System.err.println("ERROR: Global hotkey could not be registered. Live actions are blocked for safety.");
+            System.exit(1);
+        }
         guard.startTask();
-        
+
         com.agent.executor.OsExecutionEngine engine = new com.agent.executor.OsExecutionEngine(
                 guard, config.appAllowlist(), config.dryRun()
         );
-        
+
         try {
             engine.launchApp("notepad");
             engine.waitSeconds(1);
@@ -506,7 +527,7 @@ public class Main {
         com.agent.vision.SetOfMarksAnnotator annotator = new com.agent.vision.SetOfMarksAnnotator(config.grid(), config.maxImageWidth());
         com.agent.vision.AnnotatedFrame frame = annotator.annotate(original);
         
-        java.io.File runsDir = new java.io.File("runs");
+        java.io.File runsDir = com.agent.config.AppPaths.runsDir();
         if (!runsDir.exists()) runsDir.mkdirs();
         
         java.io.File out = new java.io.File(runsDir, "snapshot-" + System.currentTimeMillis() + ".png");
@@ -568,18 +589,21 @@ public class Main {
         System.out.println("  --min-call-interval <N>   Min seconds between API calls (default: 6 for Gemini, 0 for Ollama)");
         System.out.println("  --grid <cols>x<rows>      Grid size (default: 16x9)");
         System.out.println("  --countdown <N>           Start countdown seconds (default: 5)");
-        System.out.println("  --no-debug-frames         Disable saving debug frames to runs/");
+        System.out.println("  --no-debug-frames         Disable saving debug frames to %APPDATA%\\DesktopAgent\\runs");
+        System.out.println("  --fallback-models <a,b>   Gemini models to try when the daily quota is used up");
+        System.out.println("  --ollama-fallback-models <a,b>  Local Ollama models to try if the model is missing or too large");
         System.out.println();
         System.out.println("Utility commands (no agent loop):");
         System.out.println("  --check-ollama            Check Ollama connection, version, and models");
         System.out.println("  --benchmark-ollama <png>  Run 3 latency benchmarks on a screenshot with Ollama (requires --task)");
-        System.out.println("  --snapshot                Capture screen, annotate, and save to runs/");
+        System.out.println("  --snapshot                Capture screen, annotate, and save to %APPDATA%\\DesktopAgent\\runs");
         System.out.println("  --calibrate               Move cursor to calibration points");
         System.out.println("  --demo-notepad            Hardcoded demo: open notepad and type");
         System.out.println("  --panic-test              Move mouse in a pattern for 30s to test Ctrl+Alt+Shift+Q");
         System.out.println("  --offline-image <png>     Send saved screenshot to model (requires --task)");
         System.out.println("  --list-models             List available models for the active provider");
         System.out.println();
+        System.out.println("Exit code (--task): 0 if the task finished or the dry run completed, 1 otherwise.");
         System.out.println("Safety: Press Ctrl+Alt+Shift+Q at any time to abort.");
     }
 }

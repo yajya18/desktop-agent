@@ -13,7 +13,7 @@ import java.util.Map;
 public class UsageTracker {
 
     private static final String ZONE = "America/Los_Angeles";
-    private static final File USAGE_FILE = new File(System.getenv("APPDATA") + "\\DesktopAgent\\usage.json");
+    private static final File USAGE_FILE = com.agent.config.AppPaths.file("usage.json");
     private final ObjectMapper mapper = new ObjectMapper();
 
     private String currentDateStr;

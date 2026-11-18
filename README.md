@@ -73,13 +73,17 @@ If an action is considered risky (e.g., deleting files, submitting forms), the a
 - `--min-call-interval <N>`: Minimum seconds between API calls to avoid rate limits (default: 6 for Gemini, 0 for Ollama).
 - `--grid <cols>x<rows>`: The grid overlay size (default: 16x9).
 - `--countdown <N>`: Seconds to wait before starting a live task, giving you time to minimize the terminal (default: 5).
-- `--no-debug-frames`: Disable saving annotated screenshots to the `runs/` directory.
+- `--no-debug-frames`: Disable saving annotated screenshots to `%APPDATA%\DesktopAgent\runs`.
+- `--fallback-models <a,b>`: Gemini models to switch to when the current model's daily quota is used up.
+- `--ollama-fallback-models <a,b>`: Local Ollama models to try when the configured model is missing or too large.
+
+`--task` exits with code 0 when the task finishes (or the dry run completes) and 1 otherwise. Invalid numbers (for example `--timeout-seconds 2m`) are rejected with an error instead of silently becoming 0.
 
 ### Utility Commands
 - `--check-ollama`: Checks Ollama connection, version, installed models, and whether the configured model is installed.
 - `--list-models`: Lists available models for the active provider (`--provider gemini` or `--provider ollama`).
 - `--benchmark-ollama <png>`: Runs a 3-call latency benchmark against Ollama with a saved screenshot (requires `--task`). Executes no actions.
-- `--snapshot`: Captures the screen, applies the grid, and saves it to `runs/` (no LLM call).
+- `--snapshot`: Captures the screen, applies the grid, and saves it to `%APPDATA%\DesktopAgent\runs` (no LLM call).
 - `--calibrate`: Moves the cursor to key calibration points (no clicking).
 - `--demo-notepad`: Hardcoded demo that opens Notepad and types text (no LLM call).
 - `--panic-test`: Moves the mouse in a slow circle for 30 seconds so you can safely test the `Ctrl+Alt+Shift+Q` hotkey.
@@ -109,8 +113,7 @@ This will build an isolated app-image in `dist/DesktopAgent/` containing its own
 * `src/main/java/com/agent/config/`: Configuration mapping (`AppConfig`, `Settings`, `KeyStore`).
 * `src/main/java/com/agent/gui/`: Swing UI elements (`GuiStarter`, `MainFrame`, `FirstRunDialog`, `SettingsDialog`).
 * `samples/`: Mock JSON payloads used for testing `--mock-llm`.
-* `runs/`: Directory where annotated screenshots and debug frames are saved.
-* `%APPDATA%\DesktopAgent\`: Directory where encrypted API keys (`key.bin`), application settings, daily usage metrics, and rotated logs are stored.
+* `%APPDATA%\DesktopAgent\`: Directory where encrypted API keys (`key.bin`), application settings, daily usage metrics, and rotated logs (`logs\`) are stored. It also holds annotated screenshots and debug frames (`runs\`) and the newest 200 raw Gemini request/response dumps (`logs\api\`).
 
 ## Windows Setup Pitfalls
 

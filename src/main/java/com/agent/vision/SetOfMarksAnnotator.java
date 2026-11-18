@@ -20,14 +20,34 @@ public class SetOfMarksAnnotator {
     private final int rows;
     private final int maxWidth;
 
+    public static final int MIN_GRID = 2;
+    public static final int MAX_GRID = 64;
+
     public SetOfMarksAnnotator(String gridStr, int maxWidth) {
-        String[] parts = gridStr.split("x");
-        if (parts.length != 2) {
-            throw new IllegalArgumentException("Invalid grid format. Expected colsxrows, got: " + gridStr);
-        }
-        this.cols = Integer.parseInt(parts[0]);
-        this.rows = Integer.parseInt(parts[1]);
+        int[] grid = parseGrid(gridStr);
+        this.cols = grid[0];
+        this.rows = grid[1];
         this.maxWidth = maxWidth;
+    }
+
+    /**
+     * Parses "COLSxROWS" (case-insensitive, e.g. "16x9") and checks each side is 2-64.
+     *
+     * @return {cols, rows}
+     * @throws IllegalArgumentException with a user-readable message if the value is invalid
+     */
+    public static int[] parseGrid(String gridStr) {
+        String g = gridStr == null ? "" : gridStr.trim().toLowerCase();
+        if (!g.matches("\\d{1,3}x\\d{1,3}")) {
+            throw new IllegalArgumentException("Invalid grid '" + gridStr + "'. Expected COLSxROWS, for example 16x9.");
+        }
+        String[] parts = g.split("x");
+        int cols = Integer.parseInt(parts[0]);
+        int rows = Integer.parseInt(parts[1]);
+        if (cols < MIN_GRID || rows < MIN_GRID || cols > MAX_GRID || rows > MAX_GRID) {
+            throw new IllegalArgumentException("Grid columns and rows must be between " + MIN_GRID + " and " + MAX_GRID + ", got: " + gridStr);
+        }
+        return new int[]{cols, rows};
     }
 
     public AnnotatedFrame annotate(BufferedImage original) {

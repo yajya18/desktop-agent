@@ -11,242 +11,271 @@ import javax.swing.*;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.*;
-import java.awt.event.ActionEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 
+/** First-run / provider setup: where screenshots go (Google or this PC) and the key or local model. */
 public class FirstRunDialog extends JDialog {
 
     private static final String CARD_GEMINI = "GEMINI";
     private static final String CARD_OLLAMA = "OLLAMA";
 
-    private final JRadioButton geminiRadio;
-    private final JRadioButton ollamaRadio;
-    private final JPanel cardsPanel;
-    private final CardLayout cardLayout;
+    private final JRadioButton geminiRadio = new JRadioButton();
+    private final JRadioButton ollamaRadio = new JRadioButton();
+    private Widgets.RoundPanel geminiCard;
+    private Widgets.RoundPanel ollamaCard;
+    private final CardLayout cardLayout = new CardLayout();
+    private final JPanel cardsPanel = new JPanel(cardLayout);
 
-    // Gemini components
+    // Gemini
     private JPasswordField keyField;
     private JButton checkButton;
-    private JCheckBox privacyCheck;
     private JLabel statusLabel;
+    private JCheckBox rememberCheck;
+    private JCheckBox privacyCheck;
     private boolean keyCheckedAndValid = false;
 
-    // Ollama components
+    // Ollama
     private JTextField ollamaUrlField;
     private JButton checkOllamaButton;
     private JComboBox<String> ollamaModelCombo;
     private JButton refreshOllamaButton;
     private JLabel ollamaStatusLabel;
     private JCheckBox ollamaRemoteConfirmCheck;
+    private JPanel ollamaRemoteRow;
     private JCheckBox ollamaPrivacyCheck;
     private String lastWarnedRemoteUrl = null;
 
-    // Bottom buttons
-    private final JButton saveButton;
-    private final JButton sessionOnlyButton;
-
+    private final JButton continueButton;
     private boolean setupComplete = false;
 
     public FirstRunDialog(JFrame parent) {
-        super(parent, "Desktop Agent - First Run Setup", true);
-        setLayout(new BorderLayout(10, 10));
+        this(parent, true);
+    }
 
+    /** @param firstRun true at startup (the secondary button quits the app), false from the menu (it cancels). */
+    public FirstRunDialog(JFrame parent, boolean firstRun) {
+        super(parent, "Set up Desktop Agent", true);
         Settings existing = Settings.load();
 
-        JPanel mainPanel = new JPanel();
-        mainPanel.setLayout(new BoxLayout(mainPanel, BoxLayout.Y_AXIS));
-        mainPanel.setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
+        JPanel root = new JPanel(new BorderLayout());
+        root.setBackground(Theme.WHITE);
 
-        JLabel welcomeLabel = new JLabel("<html><b>Welcome to Desktop Agent!</b><br>Choose how you want to run the vision model:</html>");
-        welcomeLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-        mainPanel.add(welcomeLabel);
-        mainPanel.add(Box.createRigidArea(new Dimension(0, 8)));
+        JPanel body = Forms.column();
+        body.setBorder(Theme.empty(26, 32, 20, 32));
+        body.add(Theme.left(Theme.label("Set up Desktop Agent", Theme.sansBold(12f), Theme.MUTED)));
+        body.add(Box.createVerticalStrut(6));
+        body.add(Theme.left(Theme.heading("Which model should look at your screen?", 21f)));
+        body.add(Box.createVerticalStrut(6));
+        JTextArea intro = Theme.wrapText("The agent sends a screenshot to a vision model at every step. Pick where that happens. You can change it later in Settings.",
+                Theme.sans(13f, Font.PLAIN), Theme.INK_2);
+        intro.setAlignmentX(Component.LEFT_ALIGNMENT);
+        body.add(intro);
+        body.add(Box.createVerticalStrut(18));
 
-        // Provider choice
-        JPanel providerPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        providerPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
-        geminiRadio = new JRadioButton("Google Gemini (needs your API key)");
-        ollamaRadio = new JRadioButton("Local Ollama (runs on this PC, no key)");
         ButtonGroup group = new ButtonGroup();
         group.add(geminiRadio);
         group.add(ollamaRadio);
-        providerPanel.add(geminiRadio);
-        providerPanel.add(ollamaRadio);
-        mainPanel.add(providerPanel);
-        mainPanel.add(Box.createRigidArea(new Dimension(0, 10)));
+        JPanel choice = Forms.grid(2, 12, 0);
+        geminiCard = providerCard(geminiRadio, "Google Gemini", "Cloud",
+                "Faster and more accurate. Needs a free API key.", "Screenshots are sent to Google.", true);
+        ollamaCard = providerCard(ollamaRadio, "Ollama", "This PC",
+                "Slower and less accurate; needs Ollama and a vision model installed.", "Screenshots never leave this PC.", false);
+        choice.add(geminiCard);
+        choice.add(ollamaCard);
+        choice.setMaximumSize(new Dimension(Integer.MAX_VALUE, choice.getPreferredSize().height));
+        body.add(choice);
+        body.add(Box.createVerticalStrut(22));
+        body.add(Forms.divider());
+        body.add(Box.createVerticalStrut(20));
 
-        // Cards
-        cardLayout = new CardLayout();
-        cardsPanel = new JPanel(cardLayout);
+        cardsPanel.setOpaque(false);
         cardsPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
-
         cardsPanel.add(buildGeminiPanel(), CARD_GEMINI);
         cardsPanel.add(buildOllamaPanel(existing), CARD_OLLAMA);
-        mainPanel.add(cardsPanel);
-        mainPanel.add(Box.createRigidArea(new Dimension(0, 10)));
+        body.add(cardsPanel);
+        JPanel bodyWrap = new JPanel(new BorderLayout());
+        bodyWrap.setBackground(Theme.WHITE);
+        bodyWrap.add(body, BorderLayout.NORTH); // keep sections at their natural height
+        root.add(bodyWrap, BorderLayout.CENTER);
 
-        JLabel hotkeysLabel = new JLabel("<html><b>Safety Hotkeys:</b><br>Panic / Stop: Ctrl+Alt+Shift+Q<br>Approve action: Ctrl+Alt+Shift+Y<br>Deny action: Ctrl+Alt+Shift+N</html>");
-        hotkeysLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-        mainPanel.add(hotkeysLabel);
+        JButton secondary = Theme.secondaryButton(firstRun ? "Quit" : "Cancel");
+        secondary.addActionListener(e -> dispose());
+        continueButton = Theme.primaryButton("Continue");
+        continueButton.addActionListener(e -> onContinue());
+        root.add(Forms.footer("Don't use it for logins, payments or deleting files.", secondary, continueButton), BorderLayout.SOUTH);
+        getRootPane().setDefaultButton(continueButton);
+        setContentPane(root);
 
-        add(mainPanel, BorderLayout.CENTER);
-
-        JPanel bottomPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        saveButton = new JButton("Save & Continue");
-        sessionOnlyButton = new JButton("Use for this session only");
-        saveButton.setEnabled(false);
-        sessionOnlyButton.setEnabled(false);
-
-        bottomPanel.add(sessionOnlyButton);
-        bottomPanel.add(saveButton);
-        add(bottomPanel, BorderLayout.SOUTH);
-
-        // Select initial provider
-        if ("ollama".equalsIgnoreCase(existing.provider)) {
-            ollamaRadio.setSelected(true);
-            cardLayout.show(cardsPanel, CARD_OLLAMA);
-        } else {
-            geminiRadio.setSelected(true);
-            cardLayout.show(cardsPanel, CARD_GEMINI);
-        }
-
-        // Provider switch listeners
+        if ("ollama".equalsIgnoreCase(existing.provider)) ollamaRadio.setSelected(true);
+        else geminiRadio.setSelected(true);
         geminiRadio.addActionListener(e -> onProviderChanged());
         ollamaRadio.addActionListener(e -> onProviderChanged());
-
-        saveButton.addActionListener(e -> onSave());
-        sessionOnlyButton.addActionListener(e -> {
-            KeyStore ks = new KeyStore();
-            ks.setSessionKey(new String(keyField.getPassword()));
-            Settings s = Settings.load();
-            s.provider = "gemini";
-            s.save();
-            setupComplete = true;
-            dispose();
-        });
-
         onProviderChanged();
-        pack();
+
+        setSize(720, 720);
+        setMinimumSize(new Dimension(640, 640));
         setLocationRelativeTo(parent);
     }
 
-    private JPanel buildGeminiPanel() {
-        JPanel panel = new JPanel();
-        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
-        panel.setBorder(BorderFactory.createTitledBorder("Google Gemini Setup"));
+    private Widgets.RoundPanel providerCard(JRadioButton radio, String title, String tagText, String text, String bold, boolean first) {
+        Widgets.RoundPanel card = new Widgets.RoundPanel(new BorderLayout(), Theme.WHITE, Theme.LINE, 12);
+        card.setBorder(Theme.empty(14, 14, 14, 16));
+        card.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 
-        JButton linkButton = new JButton("Get an API key here: https://aistudio.google.com/apikey");
-        linkButton.setAlignmentX(Component.LEFT_ALIGNMENT);
-        linkButton.addActionListener(e -> {
+        JPanel head = new JPanel();
+        head.setOpaque(false);
+        head.setLayout(new BoxLayout(head, BoxLayout.X_AXIS));
+        radio.setOpaque(false);
+        radio.getAccessibleContext().setAccessibleName(title + ". " + bold);
+        head.add(radio);
+        head.add(Box.createHorizontalStrut(4));
+        head.add(Theme.label(title, Theme.sansBold(15f), Theme.INK));
+        head.add(Box.createHorizontalGlue());
+        head.add(new Widgets.Tag(tagText, Theme.INK_2, Theme.WHITE, Theme.LINE));
+        card.add(head, BorderLayout.NORTH);
+
+        JPanel textCol = Forms.column();
+        textCol.setBorder(Theme.empty(10, 0, 0, 0));
+        JTextArea b = Theme.wrapText(bold, Theme.sansBold(13f), Theme.INK);
+        b.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JTextArea t = Theme.wrapText(text, Theme.sans(13f, Font.PLAIN), Theme.INK_2);
+        t.setAlignmentX(Component.LEFT_ALIGNMENT);
+        textCol.add(b);
+        textCol.add(Box.createVerticalStrut(2));
+        textCol.add(t);
+        card.add(textCol, BorderLayout.CENTER);
+
+        MouseAdapter click = new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                radio.setSelected(true);
+                onProviderChanged();
+            }
+        };
+        card.addMouseListener(click);
+        b.addMouseListener(click);
+        t.addMouseListener(click);
+        card.setPreferredSize(new Dimension(300, 140));
+        return card;
+    }
+
+    private JPanel buildGeminiPanel() {
+        JPanel panel = Forms.column();
+
+        keyField = new JPasswordField();
+        Theme.styleField(keyField, true);
+        Theme.height(keyField, 44);
+        keyField.putClientProperty("JTextField.placeholderText", "Paste your key");
+        keyField.putClientProperty("JPasswordField.cutCopyAllowed", false);
+        keyField.putClientProperty("FlatLaf.style", "showRevealButton: true; margin: 0,10,0,10");
+        checkButton = Theme.secondaryButton("Test key");
+        checkButton.setPreferredSize(new Dimension(100, 44));
+        JPanel keyRow = new JPanel(new BorderLayout(8, 0));
+        keyRow.setOpaque(false);
+        keyRow.add(keyField, BorderLayout.CENTER);
+        keyRow.add(checkButton, BorderLayout.EAST);
+        Theme.height(keyRow, 44);
+
+        JPanel labelRow = new JPanel(new BorderLayout());
+        labelRow.setOpaque(false);
+        labelRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel keyLabel = Theme.label("Gemini API key", Theme.sansBold(13f), Theme.INK);
+        keyLabel.setLabelFor(keyField);
+        labelRow.add(keyLabel, BorderLayout.WEST);
+        JButton getKey = Theme.linkButton("Get a free key in Google AI Studio");
+        getKey.addActionListener(e -> {
             try {
                 Desktop.getDesktop().browse(new URI("https://aistudio.google.com/apikey"));
             } catch (Exception ex) {
                 ex.printStackTrace();
             }
         });
-        panel.add(linkButton);
-        panel.add(Box.createRigidArea(new Dimension(0, 8)));
+        labelRow.add(getKey, BorderLayout.EAST);
+        labelRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, labelRow.getPreferredSize().height));
+        panel.add(labelRow);
+        panel.add(Box.createVerticalStrut(6));
+        keyRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+        panel.add(keyRow);
+        panel.add(Box.createVerticalStrut(8));
+        statusLabel = Theme.label(" ", Theme.sans(12f, Font.PLAIN), Theme.MUTED);
+        statusLabel.setIconTextGap(8);
+        panel.add(Theme.left(statusLabel));
+        panel.add(Box.createVerticalStrut(16));
 
-        JPanel keyPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
-        keyPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
-        keyPanel.add(new JLabel("API Key:"));
-        keyField = new JPasswordField(30);
-        keyPanel.add(keyField);
-        checkButton = new JButton("Check key");
-        keyPanel.add(checkButton);
-        panel.add(keyPanel);
-
-        statusLabel = new JLabel(" ");
-        statusLabel.setForeground(Color.BLUE);
-        statusLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-        panel.add(statusLabel);
-        panel.add(Box.createRigidArea(new Dimension(0, 8)));
-
-        privacyCheck = new JCheckBox("<html>I understand: Screenshots of my screen are sent to Google to decide what to do.<br>On Google's free tier, Google may use them to improve its products.<br>Close private windows before running tasks. Do not use this app for logins, payments or deleting important files.</html>");
-        privacyCheck.setAlignmentX(Component.LEFT_ALIGNMENT);
-        panel.add(privacyCheck);
+        rememberCheck = new JCheckBox("", true);
+        panel.add(Forms.checkWithText(rememberCheck, "Remember this key on this PC",
+                "Encrypted with your Windows login. Untick to use it only until you close the app."));
+        panel.add(Box.createVerticalStrut(12));
+        privacyCheck = new JCheckBox("", false);
+        panel.add(Forms.checkWithText(privacyCheck, "I understand screenshots of my screen go to Google",
+                "On the free tier Google may use them to improve its products. Close private windows before running tasks."));
 
         privacyCheck.addActionListener(e -> updateButtons());
-        checkButton.addActionListener(this::checkKey);
+        rememberCheck.addActionListener(e -> updateButtons());
+        checkButton.addActionListener(e -> checkKey());
         keyField.getDocument().addDocumentListener(simpleDocListener(() -> {
             keyCheckedAndValid = false;
+            Forms.setStatus(statusLabel, " ", Forms.Kind.INFO);
             updateButtons();
         }));
-
         return panel;
     }
 
     private JPanel buildOllamaPanel(Settings existing) {
-        JPanel panel = new JPanel();
-        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
-        panel.setBorder(BorderFactory.createTitledBorder("Local Ollama Setup"));
+        JPanel panel = Forms.column();
 
-        JPanel urlPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
-        urlPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
-        urlPanel.add(new JLabel("Ollama URL:"));
-        ollamaUrlField = new JTextField(existing.ollamaUrl != null && !existing.ollamaUrl.isEmpty() ? existing.ollamaUrl : "http://localhost:11434", 24);
-        urlPanel.add(ollamaUrlField);
-        checkOllamaButton = new JButton("Check connection");
-        urlPanel.add(checkOllamaButton);
-        panel.add(urlPanel);
-        panel.add(Box.createRigidArea(new Dimension(0, 6)));
+        ollamaUrlField = Forms.textField(existing.ollamaUrl != null && !existing.ollamaUrl.isEmpty() ? existing.ollamaUrl : "http://localhost:11434", true);
+        checkOllamaButton = Theme.secondaryButton("Check");
+        panel.add(Forms.field("Ollama address", Forms.withButton(ollamaUrlField, checkOllamaButton), null));
+        panel.add(Box.createVerticalStrut(14));
 
-        JPanel modelPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
-        modelPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
-        modelPanel.add(new JLabel("Vision Model:"));
         ollamaModelCombo = new JComboBox<>();
         ollamaModelCombo.setEditable(true);
-        ollamaModelCombo.setPreferredSize(new Dimension(260, 26));
+        ollamaModelCombo.setFont(Theme.mono(13f, Font.PLAIN));
         if (existing.ollamaModel != null && !existing.ollamaModel.isEmpty()) {
             ollamaModelCombo.addItem(existing.ollamaModel);
             ollamaModelCombo.setSelectedItem(existing.ollamaModel);
         }
-        modelPanel.add(ollamaModelCombo);
-        refreshOllamaButton = new JButton("Refresh");
-        modelPanel.add(refreshOllamaButton);
-        panel.add(modelPanel);
-        panel.add(Box.createRigidArea(new Dimension(0, 6)));
+        refreshOllamaButton = Theme.iconButton(Icons.refresh(16, Theme.INK), "Refresh model list");
+        refreshOllamaButton.setPreferredSize(new Dimension(40, 40));
+        panel.add(Forms.field("Vision model", Forms.withButton(ollamaModelCombo, refreshOllamaButton), null));
+        panel.add(Box.createVerticalStrut(8));
 
-        JLabel instructionsLabel = new JLabel("<html><i>" + OllamaGuiHelper.OLLAMA_MISSING_INSTRUCTIONS.replace("`", "") + "</i></html>");
-        instructionsLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-        panel.add(instructionsLabel);
-        panel.add(Box.createRigidArea(new Dimension(0, 6)));
+        ollamaStatusLabel = Theme.label("", Theme.sans(12f, Font.PLAIN), Theme.MUTED);
+        ollamaStatusLabel.setIconTextGap(8);
+        Forms.setStatus(ollamaStatusLabel, OllamaGuiHelper.OLLAMA_MISSING_INSTRUCTIONS.replace("`", ""), Forms.Kind.INFO);
+        panel.add(Theme.left(ollamaStatusLabel));
 
-        ollamaStatusLabel = new JLabel(" ");
-        ollamaStatusLabel.setForeground(Color.BLUE);
-        ollamaStatusLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
-        panel.add(ollamaStatusLabel);
-        panel.add(Box.createRigidArea(new Dimension(0, 6)));
+        ollamaRemoteConfirmCheck = new JCheckBox("", false);
+        ollamaRemoteRow = Forms.checkWithText(ollamaRemoteConfirmCheck, "I trust this remote server",
+                "This address isn't this PC, so screenshots will travel over the network to it.");
+        ollamaRemoteRow.setBorder(Theme.empty(12, 0, 0, 0));
+        ollamaRemoteRow.setVisible(false);
+        panel.add(ollamaRemoteRow);
+        panel.add(Box.createVerticalStrut(14));
 
-        ollamaRemoteConfirmCheck = new JCheckBox("<html><b>Remote server warning:</b> I understand screenshots will travel over the network to this Ollama URL.</html>");
-        ollamaRemoteConfirmCheck.setForeground(new Color(165, 42, 42));
-        ollamaRemoteConfirmCheck.setAlignmentX(Component.LEFT_ALIGNMENT);
-        ollamaRemoteConfirmCheck.setVisible(false);
-        panel.add(ollamaRemoteConfirmCheck);
-        panel.add(Box.createRigidArea(new Dimension(0, 6)));
+        ollamaPrivacyCheck = new JCheckBox("", false);
+        panel.add(Forms.checkWithText(ollamaPrivacyCheck, "I understand local models are slower and less accurate",
+                "Screenshots stay on this PC. Don't use the agent for logins, payments or deleting important files."));
 
-        ollamaPrivacyCheck = new JCheckBox("<html>" + OllamaGuiHelper.OLLAMA_PRIVACY_TEXT.replace(". ", ".<br>") + "</html>");
-        ollamaPrivacyCheck.setAlignmentX(Component.LEFT_ALIGNMENT);
-        panel.add(ollamaPrivacyCheck);
-
-        // Listeners
         checkOllamaButton.addActionListener(e -> checkOllamaConnection(true));
         refreshOllamaButton.addActionListener(e -> checkOllamaConnection(false));
         ollamaPrivacyCheck.addActionListener(e -> updateButtons());
         ollamaRemoteConfirmCheck.addActionListener(e -> updateButtons());
         ollamaModelCombo.addActionListener(e -> updateButtons());
-
         Component editorComp = ollamaModelCombo.getEditor().getEditorComponent();
         if (editorComp instanceof JTextField tf) {
             tf.getDocument().addDocumentListener(simpleDocListener(this::updateButtons));
         }
-
         ollamaUrlField.getDocument().addDocumentListener(simpleDocListener(() -> {
             updateRemoteCheckboxVisibility(false);
             updateButtons();
@@ -258,7 +287,6 @@ public class FirstRunDialog extends JDialog {
                 updateButtons();
             }
         });
-
         updateRemoteCheckboxVisibility(false);
         return panel;
     }
@@ -274,9 +302,11 @@ public class FirstRunDialog extends JDialog {
     private void onProviderChanged() {
         boolean isOllama = ollamaRadio.isSelected();
         cardLayout.show(cardsPanel, isOllama ? CARD_OLLAMA : CARD_GEMINI);
-        sessionOnlyButton.setVisible(!isOllama);
+        geminiCard.setColors(Theme.WHITE, isOllama ? Theme.LINE : Theme.INK);
+        geminiCard.setLineWidth(isOllama ? 1 : 2);
+        ollamaCard.setColors(Theme.WHITE, isOllama ? Theme.INK : Theme.LINE);
+        ollamaCard.setLineWidth(isOllama ? 2 : 1);
         updateButtons();
-        pack();
     }
 
     private void updateRemoteCheckboxVisibility(boolean warnIfRemote) {
@@ -284,23 +314,23 @@ public class FirstRunDialog extends JDialog {
         try {
             OllamaUrl parsed = OllamaGuiHelper.validateUrl(rawUrl);
             boolean remote = parsed.isRemote();
-            if (ollamaRemoteConfirmCheck.isVisible() != remote) {
-                ollamaRemoteConfirmCheck.setVisible(remote);
+            if (ollamaRemoteRow.isVisible() != remote) {
+                ollamaRemoteRow.setVisible(remote);
                 if (!remote) {
                     ollamaRemoteConfirmCheck.setSelected(false);
                     lastWarnedRemoteUrl = null;
                 }
-                pack();
+                ollamaRemoteRow.getParent().revalidate();
             }
             if (remote && warnIfRemote && !parsed.getNormalizedUrl().equals(lastWarnedRemoteUrl)) {
                 lastWarnedRemoteUrl = parsed.getNormalizedUrl();
                 OllamaGuiHelper.showRemoteUrlWarningDialog(this, parsed.getNormalizedUrl());
             }
         } catch (IllegalArgumentException ex) {
-            if (ollamaRemoteConfirmCheck.isVisible()) {
-                ollamaRemoteConfirmCheck.setVisible(false);
+            if (ollamaRemoteRow.isVisible()) {
+                ollamaRemoteRow.setVisible(false);
                 ollamaRemoteConfirmCheck.setSelected(false);
-                pack();
+                ollamaRemoteRow.getParent().revalidate();
             }
         }
     }
@@ -316,17 +346,13 @@ public class FirstRunDialog extends JDialog {
 
     private void updateButtons() {
         if (ollamaRadio.isSelected()) {
-            sessionOnlyButton.setEnabled(false);
-            String urlText = ollamaUrlField.getText().trim();
-            String model = getSelectedOllamaModel();
-            boolean privacy = ollamaPrivacyCheck.isSelected();
-            boolean valid = isOllamaReadyToSave(urlText, model, privacy, ollamaRemoteConfirmCheck.isSelected());
-            saveButton.setEnabled(valid);
+            continueButton.setEnabled(isOllamaReadyToSave(ollamaUrlField.getText().trim(), getSelectedOllamaModel(),
+                    ollamaPrivacyCheck.isSelected(), ollamaRemoteConfirmCheck.isSelected()));
         } else {
             boolean hasKey = keyField.getPassword().length > 0;
             boolean privacy = privacyCheck.isSelected();
-            sessionOnlyButton.setEnabled(hasKey && privacy);
-            saveButton.setEnabled(hasKey && privacy && keyCheckedAndValid);
+            // A key kept on this PC must pass the test first; a session-only key can be tried straight away
+            continueButton.setEnabled(hasKey && privacy && (keyCheckedAndValid || !rememberCheck.isSelected()));
         }
     }
 
@@ -342,66 +368,60 @@ public class FirstRunDialog extends JDialog {
         }
     }
 
-    private void onSave() {
+    private void onContinue() {
         if (ollamaRadio.isSelected()) {
-            String rawUrl = ollamaUrlField.getText().trim();
             OllamaUrl parsed;
             try {
-                parsed = OllamaGuiHelper.validateUrl(rawUrl);
+                parsed = OllamaGuiHelper.validateUrl(ollamaUrlField.getText().trim());
             } catch (IllegalArgumentException ex) {
-                JOptionPane.showMessageDialog(this, ex.getMessage(), "Invalid Ollama URL", JOptionPane.ERROR_MESSAGE);
+                JOptionPane.showMessageDialog(this, ex.getMessage(), "Invalid Ollama address", JOptionPane.ERROR_MESSAGE);
                 return;
             }
-
             if (parsed.isRemote() && !ollamaRemoteConfirmCheck.isSelected()) {
-                ollamaRemoteConfirmCheck.setVisible(true);
-                pack();
+                ollamaRemoteRow.setVisible(true);
+                ollamaRemoteRow.getParent().revalidate();
                 OllamaGuiHelper.showRemoteUrlWarningDialog(this, parsed.getNormalizedUrl());
                 lastWarnedRemoteUrl = parsed.getNormalizedUrl();
                 updateButtons();
                 return;
             }
-
             String model = getSelectedOllamaModel();
             if (model.isEmpty()) {
-                JOptionPane.showMessageDialog(this, "Please select or enter a vision model name.", "Model Required", JOptionPane.WARNING_MESSAGE);
+                JOptionPane.showMessageDialog(this, "Select or type a vision model name.", "Model required", JOptionPane.WARNING_MESSAGE);
                 return;
             }
-
             Settings s = Settings.load();
             s.provider = "ollama";
             s.ollamaUrl = parsed.getNormalizedUrl();
             s.ollamaModel = model;
             s.ollamaRemoteConfirmed = parsed.isRemote() && ollamaRemoteConfirmCheck.isSelected();
             s.save();
-
-            setupComplete = true;
-            dispose();
         } else {
-            new KeyStore().save(new String(keyField.getPassword()));
+            String key = new String(keyField.getPassword()).trim();
+            KeyStore ks = new KeyStore();
+            if (rememberCheck.isSelected()) {
+                ks.save(key);
+            } else {
+                ks.setSessionKey(key);
+            }
             Settings s = Settings.load();
             s.provider = "gemini";
             s.save();
-            setupComplete = true;
-            dispose();
         }
+        setupComplete = true;
+        dispose();
     }
 
     private void checkOllamaConnection(boolean showRemoteWarning) {
-        String rawUrl = ollamaUrlField.getText().trim();
         OllamaUrl parsed;
         try {
-            parsed = OllamaGuiHelper.validateUrl(rawUrl);
+            parsed = OllamaGuiHelper.validateUrl(ollamaUrlField.getText().trim());
         } catch (IllegalArgumentException ex) {
-            ollamaStatusLabel.setForeground(Color.RED);
-            ollamaStatusLabel.setText(ex.getMessage());
+            Forms.setStatus(ollamaStatusLabel, ex.getMessage(), Forms.Kind.PROBLEM);
             return;
         }
-
         updateRemoteCheckboxVisibility(showRemoteWarning);
-
-        ollamaStatusLabel.setForeground(Color.BLUE);
-        ollamaStatusLabel.setText("Connecting to Ollama...");
+        Forms.setStatus(ollamaStatusLabel, "Connecting to Ollama…", Forms.Kind.WORKING);
         checkOllamaButton.setEnabled(false);
         refreshOllamaButton.setEnabled(false);
 
@@ -411,73 +431,68 @@ public class FirstRunDialog extends JDialog {
                 OllamaApi api = new OllamaApi(baseUrl);
                 String version = api.checkConnection();
                 List<OllamaApi.ModelInfo> models = api.listModels();
-
                 SwingUtilities.invokeLater(() -> {
-                    String currentModel = getSelectedOllamaModel();
-                    OllamaGuiHelper.populateModelComboAndStatus(
-                            ollamaModelCombo, ollamaStatusLabel, version, models, currentModel
-                    );
+                    OllamaGuiHelper.populateModelComboAndStatus(ollamaModelCombo, ollamaStatusLabel, version, models, getSelectedOllamaModel());
+                    boolean anyVision = models.stream().anyMatch(OllamaApi.ModelInfo::visionCapable);
+                    Forms.setStatus(ollamaStatusLabel, ollamaStatusLabel.getText(),
+                            models.isEmpty() || !anyVision ? Forms.Kind.PROBLEM : Forms.Kind.OK);
                     checkOllamaButton.setEnabled(true);
                     refreshOllamaButton.setEnabled(true);
                     updateButtons();
-                    pack();
                 });
             } catch (Exception ex) {
                 String friendly = UserMessages.mapError(Provider.OLLAMA, "", ex);
                 SwingUtilities.invokeLater(() -> {
-                    ollamaStatusLabel.setForeground(Color.RED);
-                    ollamaStatusLabel.setText(friendly);
+                    Forms.setStatus(ollamaStatusLabel, friendly, Forms.Kind.PROBLEM);
                     checkOllamaButton.setEnabled(true);
                     refreshOllamaButton.setEnabled(true);
                     updateButtons();
-                    GuiStarter.showErrorDialog(Provider.OLLAMA, friendly, ex);
                 });
             }
-        }).start();
+        }, "ollama-check").start();
     }
 
-    private void checkKey(ActionEvent e) {
+    private void checkKey() {
         String key = new String(keyField.getPassword()).trim();
         if (key.isEmpty()) {
-            statusLabel.setText("Please enter a key first.");
+            Forms.setStatus(statusLabel, "Paste a key first.", Forms.Kind.PROBLEM);
             return;
         }
-        statusLabel.setText("Checking...");
+        Forms.setStatus(statusLabel, "Asking Google…", Forms.Kind.WORKING);
         checkButton.setEnabled(false);
         keyCheckedAndValid = false;
         updateButtons();
 
         new Thread(() -> {
             try {
-                HttpClient client = HttpClient.newHttpClient();
+                HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
                 HttpRequest req = HttpRequest.newBuilder()
                         .uri(URI.create("https://generativelanguage.googleapis.com/v1beta/models"))
                         .header("x-goog-api-key", key)
+                        .timeout(Duration.ofSeconds(30))
                         .GET()
                         .build();
-                HttpResponse<String> res = client.send(req, HttpResponse.BodyHandlers.ofString());
-                int code = res.statusCode();
+                int code = client.send(req, HttpResponse.BodyHandlers.ofString()).statusCode();
                 SwingUtilities.invokeLater(() -> {
                     if (code == 200 || code == 429) {
-                        statusLabel.setText(code == 200 ? "Valid key!" : "Key is valid, but rate limited right now.");
+                        Forms.setStatus(statusLabel, code == 200 ? "Google accepted this key." : "Key works, but it's rate limited right now.", Forms.Kind.OK);
                         keyCheckedAndValid = true;
                     } else if (code == 400 || code == 401 || code == 403) {
-                        statusLabel.setText("Key rejected by Google.");
+                        Forms.setStatus(statusLabel, "Google rejected this key. Check you copied all of it.", Forms.Kind.PROBLEM);
                     } else {
-                        statusLabel.setText("Error checking key (HTTP " + code + ")");
+                        Forms.setStatus(statusLabel, "Couldn't check the key (HTTP " + code + "). Try again.", Forms.Kind.PROBLEM);
                     }
                     checkButton.setEnabled(true);
                     updateButtons();
                 });
             } catch (Exception ex) {
                 SwingUtilities.invokeLater(() -> {
-                    statusLabel.setText("Network error. See dialog for details.");
+                    Forms.setStatus(statusLabel, "Can't reach Google. Check your internet connection.", Forms.Kind.PROBLEM);
                     checkButton.setEnabled(true);
                     updateButtons();
-                    GuiStarter.showErrorDialog(Provider.GEMINI, "Can't reach Google. Check internet.", ex);
                 });
             }
-        }).start();
+        }, "key-check").start();
     }
 
     public boolean isSetupComplete() {

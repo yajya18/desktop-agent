@@ -10,7 +10,7 @@ public class UserMessages {
         String msg = e.getMessage() != null ? e.getMessage().toLowerCase() : "";
 
         if (provider == Provider.OLLAMA) {
-            if (e instanceof java.net.ConnectException || msg.contains("connection refused") || msg.contains("connect timed out") || msg.contains("failed to connect")) {
+            if (e instanceof java.net.ConnectException || msg.contains("connection refused") || msg.contains("connect timed out") || msg.contains("failed to connect") || msg.contains("isn't running")) {
                 return "Ollama isn't running. Start the Ollama app and try again.";
             }
             if (msg.contains("404") || msg.contains("not found") || msg.contains("isn't installed")) {
@@ -28,7 +28,9 @@ public class UserMessages {
             return "An unexpected error occurred with Ollama: " + e.getMessage();
         }
 
-        if (msg.contains("api daily quota exhausted") || msg.contains("quota")) {
+        // Only the daily limit counts as "used up". Per-minute 429s also mention "quota"
+        // in Google's message, so matching on "quota" alone would wrongly retire the model.
+        if (msg.contains("api daily quota exhausted")) {
             return "Your free quota for " + model + " is used up for today. Pick another model in Settings or try again tomorrow.";
         }
         if (msg.contains("429") || msg.contains("too many requests")) {

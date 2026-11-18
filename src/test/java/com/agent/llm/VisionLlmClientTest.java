@@ -24,6 +24,7 @@ public class VisionLlmClientTest {
         
         client = new VisionLlmClient("test-key", "test-model", new RateLimiter(0), "low");
         client.baseUrl = "http://localhost:" + server.getAddress().getPort();
+        client.debugLogDir = java.nio.file.Files.createTempDirectory("gemini-logs").toFile();
     }
 
     @AfterEach

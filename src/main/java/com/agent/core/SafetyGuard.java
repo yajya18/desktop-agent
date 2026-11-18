@@ -4,27 +4,36 @@ import com.github.kwhat.jnativehook.GlobalScreen;
 import com.github.kwhat.jnativehook.NativeHookException;
 import com.github.kwhat.jnativehook.keyboard.NativeKeyEvent;
 import com.github.kwhat.jnativehook.keyboard.NativeKeyListener;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 public class SafetyGuard implements NativeKeyListener {
+    /** The native hook is process-wide; register it and its shutdown hook only once. */
+    private static final Object HOOK_LOCK = new Object();
+    private static boolean hookRegistered = false;
+    private static boolean shutdownHookAdded = false;
+
     private final AtomicBoolean stopRequested = new AtomicBoolean(false);
-    private boolean isRegistered = false;
-    
+    /** True while this guard's key listener is attached to the global hook. */
+    private volatile boolean listenerAttached = false;
+
     // Limits
     private final int maxIterations;
     private final int maxTotalActions;
     private final long timeoutMillis;
-    
+
     // State
-    private int currentIterations = 0;
-    private int currentActions = 0;
-    private long startTime = 0;
+    private volatile int currentIterations = 0;
+    private volatile int currentActions = 0;
+    private volatile long startTime = 0;
 
     // Approval state
-    private final java.util.concurrent.atomic.AtomicReference<Boolean> approvalResult = new java.util.concurrent.atomic.AtomicReference<>(null);
-    private final java.util.concurrent.CountDownLatch[] approvalLatch = new java.util.concurrent.CountDownLatch[1];
+    private final AtomicReference<Boolean> approvalResult = new AtomicReference<>(null);
+    private CountDownLatch approvalLatch; // guarded by this
 
     public SafetyGuard(int maxIterations, int maxTotalActions, int timeoutSeconds) {
         this.maxIterations = maxIterations;
@@ -32,70 +41,136 @@ public class SafetyGuard implements NativeKeyListener {
         this.timeoutMillis = timeoutSeconds * 1000L;
     }
 
+    /**
+     * Registers the global hook (once per process) and attaches this guard's listener.
+     * The listener stays attached across tasks until {@link #release()} is called, so the
+     * panic and approval hotkeys keep working when one guard is reused for many tasks.
+     */
     public void initialize() {
+        if (listenerAttached) return;
+
         // Turn off JNativeHook logging
         Logger logger = Logger.getLogger(GlobalScreen.class.getPackage().getName());
         logger.setLevel(Level.WARNING);
         logger.setUseParentHandlers(false);
 
         try {
-            GlobalScreen.registerNativeHook();
-            GlobalScreen.addNativeKeyListener(this);
-            isRegistered = true;
-            System.out.println("Global hotkey registered. Press Ctrl+Alt+Shift+Q to abort.");
-            
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                try {
-                    GlobalScreen.unregisterNativeHook();
-                } catch (NativeHookException e) {
-                    // Ignore on shutdown
+            synchronized (HOOK_LOCK) {
+                if (!hookRegistered || !GlobalScreen.isNativeHookRegistered()) {
+                    GlobalScreen.registerNativeHook();
+                    hookRegistered = true;
                 }
-            }));
+                if (!shutdownHookAdded) {
+                    Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                        try {
+                            GlobalScreen.unregisterNativeHook();
+                        } catch (NativeHookException e) {
+                            // Ignore on shutdown
+                        }
+                    }));
+                    shutdownHookAdded = true;
+                }
+            }
+            GlobalScreen.addNativeKeyListener(this);
+            listenerAttached = true;
+            System.out.println("Global hotkey registered. Press Ctrl+Alt+Shift+Q to abort.");
         } catch (NativeHookException e) {
             System.err.println("WARNING: Failed to register global hotkey: " + e.getMessage());
             System.err.println("Live actions will be blocked for safety.");
         }
     }
 
+    /** True while the panic/approval hotkeys are being listened for. */
     public boolean isRegistered() {
-        return isRegistered;
+        return listenerAttached;
+    }
+
+    /** Detaches this guard's key listener. Call when the guard will not be used again. */
+    public void release() {
+        if (listenerAttached) {
+            GlobalScreen.removeNativeKeyListener(this);
+            listenerAttached = false;
+        }
     }
 
     public void requestStop() {
         stopRequested.set(true);
-        // If waiting for approval, unblock it
-        synchronized (this) {
-            if (approvalLatch[0] != null) {
-                approvalResult.set(false);
-                approvalLatch[0].countDown();
-            }
-        }
+        resolveApproval(false); // If waiting for approval, unblock it as a deny
     }
 
+    /**
+     * Resets the per-task counters. A stop requested before the task starts is kept,
+     * so pressing Stop during the countdown still aborts the task.
+     */
     public void startTask() {
-        stopRequested.set(false);
         currentIterations = 0;
         currentActions = 0;
         startTime = System.currentTimeMillis();
     }
-    
+
+    /** Ends the task and clears the stop flag. The hotkey listener stays attached for the next task. */
     public void endTask() {
-        if (isRegistered) {
-            com.github.kwhat.jnativehook.GlobalScreen.removeNativeKeyListener(this);
-            isRegistered = false;
-        }
+        stopRequested.set(false);
+        startTime = 0;
     }
-    
+
     public void incrementIterations() {
         currentIterations++;
     }
-    
+
     public void incrementActions() {
         currentActions++;
     }
 
     public boolean isStopRequested() {
         return stopRequested.get();
+    }
+
+    // Live counters for the UI's limit meters
+    public int getIterations() {
+        return currentIterations;
+    }
+
+    public int getActions() {
+        return currentActions;
+    }
+
+    public long getElapsedMillis() {
+        long start = startTime;
+        return start > 0 ? System.currentTimeMillis() - start : 0;
+    }
+
+    public int getMaxIterations() {
+        return maxIterations;
+    }
+
+    public int getMaxTotalActions() {
+        return maxTotalActions;
+    }
+
+    public long getTimeoutMillis() {
+        return timeoutMillis;
+    }
+
+    /**
+     * Registers the process-wide keyboard hook if it isn't yet, without attaching a guard.
+     * Lets the UI show whether the emergency stop will work before a task starts.
+     */
+    public static boolean ensureHookAvailable() {
+        Logger logger = Logger.getLogger(GlobalScreen.class.getPackage().getName());
+        logger.setLevel(Level.WARNING);
+        logger.setUseParentHandlers(false);
+        try {
+            synchronized (HOOK_LOCK) {
+                if (!hookRegistered || !GlobalScreen.isNativeHookRegistered()) {
+                    GlobalScreen.registerNativeHook();
+                    hookRegistered = true;
+                }
+            }
+            return true;
+        } catch (NativeHookException | UnsatisfiedLinkError e) {
+            return false;
+        }
     }
 
     public void checkOrThrow() {
@@ -115,13 +190,13 @@ public class SafetyGuard implements NativeKeyListener {
 
     public boolean waitForApproval(long timeoutMillis) {
         approvalResult.set(null);
-        java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        CountDownLatch latch = new CountDownLatch(1);
         synchronized (this) {
-            approvalLatch[0] = latch;
+            approvalLatch = latch;
         }
-        
+
         try {
-            if (!latch.await(timeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+            if (!latch.await(timeoutMillis, TimeUnit.MILLISECONDS)) {
                 return false; // Timeout
             }
             Boolean res = approvalResult.get();
@@ -131,15 +206,22 @@ public class SafetyGuard implements NativeKeyListener {
             return false;
         } finally {
             synchronized (this) {
-                approvalLatch[0] = null;
+                approvalLatch = null;
             }
         }
     }
 
-    // Ctrl + Alt + Shift + Q/Y/N
-    private boolean ctrlPressed = false;
-    private boolean altPressed = false;
-    private boolean shiftPressed = false;
+    private synchronized void resolveApproval(boolean approved) {
+        if (approvalLatch != null) {
+            approvalResult.set(approved);
+            approvalLatch.countDown();
+        }
+    }
+
+    // Ctrl + Alt + Shift + Q/Y/N (written by the hook thread, read by the agent thread)
+    private volatile boolean ctrlPressed = false;
+    private volatile boolean altPressed = false;
+    private volatile boolean shiftPressed = false;
 
     public boolean areModifiersPressed() {
         return ctrlPressed || altPressed || shiftPressed;
@@ -150,33 +232,16 @@ public class SafetyGuard implements NativeKeyListener {
         if (e.getKeyCode() == NativeKeyEvent.VC_CONTROL) ctrlPressed = true;
         if (e.getKeyCode() == NativeKeyEvent.VC_ALT) altPressed = true;
         if (e.getKeyCode() == NativeKeyEvent.VC_SHIFT) shiftPressed = true;
-        
+
         if (ctrlPressed && altPressed && shiftPressed) {
             if (e.getKeyCode() == NativeKeyEvent.VC_Q) {
                 stopRequested.set(true);
                 System.out.println("\n[PANIC] Stop requested via global hotkey!");
-                
-                // If waiting for approval, unblock it
-                synchronized (this) {
-                    if (approvalLatch[0] != null) {
-                        approvalResult.set(false);
-                        approvalLatch[0].countDown();
-                    }
-                }
+                resolveApproval(false);
             } else if (e.getKeyCode() == NativeKeyEvent.VC_Y) {
-                synchronized (this) {
-                    if (approvalLatch[0] != null) {
-                        approvalResult.set(true);
-                        approvalLatch[0].countDown();
-                    }
-                }
+                resolveApproval(true);
             } else if (e.getKeyCode() == NativeKeyEvent.VC_N) {
-                synchronized (this) {
-                    if (approvalLatch[0] != null) {
-                        approvalResult.set(false);
-                        approvalLatch[0].countDown();
-                    }
-                }
+                resolveApproval(false);
             }
         }
     }

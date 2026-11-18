@@ -23,7 +23,33 @@ public class ActionRequest {
         public Integer amount;
         public String message;
         public Boolean risky;
+
+        /**
+         * True for keyboard actions that use the Windows key (e.g. WIN+R opens the Run box),
+         * which could launch programs outside the app allowlist. These always need the
+         * user's approval, whatever the model put in {@code risky}.
+         */
+        public boolean usesWindowsKey() {
+            if (type == ActionType.PRESS_KEY) {
+                return isWinKey(key);
+            }
+            if (type == ActionType.HOTKEY && keys != null) {
+                for (String k : keys) {
+                    if (isWinKey(k)) return true;
+                }
+            }
+            return false;
+        }
+
+        private static boolean isWinKey(String k) {
+            if (k == null) return false;
+            String u = k.trim().toUpperCase();
+            return u.equals("WIN") || u.equals("WINDOWS") || u.equals("META") || u.equals("SUPER");
+        }
     }
+
+    /** Largest scroll step accepted from the model, in wheel notches. */
+    public static final int MAX_SCROLL = 20;
 
     public enum ActionType {
         CLICK_MARK, DOUBLE_CLICK_MARK, RIGHT_CLICK_MARK,
@@ -46,9 +72,15 @@ public class ActionRequest {
                 continue;
             }
 
-            // Cap WAIT seconds
+            // Clamp WAIT seconds to [0, 10]
             if (action.type == ActionType.WAIT && action.seconds != null) {
-                action.seconds = Math.min(10.0, action.seconds);
+                double s = action.seconds;
+                action.seconds = Double.isNaN(s) ? 1.0 : Math.max(0.0, Math.min(10.0, s));
+            }
+
+            // Clamp SCROLL amount
+            if (action.type == ActionType.SCROLL && action.amount != null) {
+                action.amount = Math.max(-MAX_SCROLL, Math.min(MAX_SCROLL, action.amount));
             }
 
             // Reject empty TYPE_TEXT

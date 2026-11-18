@@ -188,29 +188,30 @@ public class OsExecutionEngine {
     }
 
     public void launchApp(String appName) {
+        String lowerApp = appName == null ? "" : appName.toLowerCase().trim();
+        // Check the allowlist in dry runs too, so a dry run shows what a live run would refuse
+        if (appAllowlist == null || !appAllowlist.contains(lowerApp)) {
+            throw new IllegalArgumentException("App not in allowlist: " + appName);
+        }
         if (dryRun) {
             System.out.println("[DRY-RUN] would launch app: " + appName);
             return;
         }
         checkFailsafeAndSafety();
-        String lowerApp = appName.toLowerCase().trim();
-        if (!appAllowlist.contains(lowerApp)) {
-            throw new IllegalArgumentException("App not in allowlist: " + appName);
-        }
-        
-        String command;
+
+        String[] command;
         switch (lowerApp) {
-            case "notepad": command = "notepad.exe"; break;
-            case "calc": command = "calc.exe"; break;
-            case "mspaint": command = "mspaint.exe"; break;
-            case "chrome": command = "cmd /c start \"\" chrome"; break;
-            case "msedge": command = "cmd /c start \"\" msedge"; break;
-            case "explorer": command = "explorer.exe"; break;
-            default: command = lowerApp; break;
+            case "notepad": command = new String[]{"notepad.exe"}; break;
+            case "calc": command = new String[]{"calc.exe"}; break;
+            case "mspaint": command = new String[]{"mspaint.exe"}; break;
+            case "chrome": command = new String[]{"cmd", "/c", "start", "\"\"", "chrome"}; break;
+            case "msedge": command = new String[]{"cmd", "/c", "start", "\"\"", "msedge"}; break;
+            case "explorer": command = new String[]{"explorer.exe"}; break;
+            default: command = new String[]{lowerApp}; break;
         }
-        
+
         try {
-            Runtime.getRuntime().exec(command);
+            new ProcessBuilder(command).start();
             sleep(2000);
         } catch (IOException e) {
             throw new RuntimeException("Failed to launch app: " + appName, e);

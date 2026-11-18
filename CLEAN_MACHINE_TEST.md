@@ -29,7 +29,7 @@ Use this checklist when validating the `dist/DesktopAgent` packaged application 
 - [ ] **Approve (Y)**: Press `Ctrl+Alt+Shift+Y` and verify the action proceeds.
 - [ ] **Deny (N)**: Press `Ctrl+Alt+Shift+N` and verify the action aborts.
 - [ ] **Timeout**: Trigger an approval and touch nothing for 30 seconds. Verify it auto-denies.
-- [ ] **Debug Frames**: Open `%APPDATA%\DesktopAgent\logs` and `runs/` (if enabled) and verify the GUI window is nowhere to be seen in the screenshots.
+- [ ] **Debug Frames**: Open `%APPDATA%\DesktopAgent\logs` and `%APPDATA%\DesktopAgent\runs` (if enabled) and verify the GUI window is nowhere to be seen in the screenshots.
 
 ### Edge Cases
 - [ ] **Quota Exhaustion**: If a quota limit is hit, verify the friendly UI message appears ("Your free quota... is used up").
@@ -63,7 +63,7 @@ Use this checklist when validating the `dist/DesktopAgent` packaged application 
   - Verify saving is blocked until the explicit remote confirmation checkbox is checked.
 - [ ] **8. Debug Frames & Screenshot Privacy**:
   - With `"Save Debug Frames"` enabled, run an Ollama task.
-  - Check the generated images in `runs/`: verify the Desktop Agent GUI window minimized cleanly and is not visible in any captured frame.
+  - Check the generated images in `%APPDATA%\DesktopAgent\runs`: verify the Desktop Agent GUI window minimized cleanly and is not visible in any captured frame.
 - [ ] **9. Switch Back to Gemini**:
   - Open `Settings -> General`, change Active Provider back to `GEMINI`.
   - Verify `"Calls today"` reappears in the status bar and Gemini tasks continue to work normally.

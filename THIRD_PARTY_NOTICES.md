@@ -18,6 +18,12 @@ This application uses the following third-party software:
 * **License**: Apache License 2.0 (Dual-licensed under LGPL v2.1 and Apache License 2.0, we elect Apache License 2.0).
 * **Project**: https://github.com/java-native-access/jna
 
+### FlatLaf
+* **Version**: 3.5.1
+* **License**: Apache License 2.0
+* **Project**: https://github.com/JFormDesigner/FlatLaf
+* **Note**: Swing look and feel used as the base of the desktop UI. Bundled inside `desktop-agent.jar`.
+
 ### JUnit 5
 * **Version**: 5.10.3 (jupiter-api, jupiter-engine)
 * **License**: Eclipse Public License (EPL) v2.0

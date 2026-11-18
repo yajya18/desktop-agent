@@ -27,7 +27,7 @@ public class LlmClientFactory {
         } else {
             RateLimiter limiter = new RateLimiter(config.minCallInterval());
             String geminiModel = (model != null && !model.isEmpty()) ? model : config.model();
-            return new VisionLlmClient(config.apiKey(), geminiModel, limiter, config.thinkingLevel());
+            return new VisionLlmClient(config.apiKey(), geminiModel, limiter, config.thinkingLevel(), stopChecker);
         }
     }
 

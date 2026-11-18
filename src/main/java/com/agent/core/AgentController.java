@@ -30,6 +30,9 @@ public class AgentController {
     private final com.agent.llm.UsageTracker usageTracker;
     private com.agent.llm.Provider currentProvider;
     private String currentModel;
+    /** Shown on the approval overlay so the user knows why the action is being taken. */
+    private volatile String currentReason = "";
+    private volatile int currentStep = 0;
     private final java.util.Set<String> exhaustedLocalModels = new java.util.HashSet<>();
 
     @FunctionalInterface
@@ -98,9 +101,21 @@ public class AgentController {
         if (!isRunning.compareAndSet(false, true)) {
             return AgentResult.ERROR; // Only one task at a time
         }
-        for (AgentListener l : listeners) l.onTaskStarted(task);
-        safetyGuard.startTask();
-        
+        AgentResult result = AgentResult.ERROR;
+        try {
+            for (AgentListener l : listeners) l.onTaskStarted(task);
+            safetyGuard.startTask();
+            result = executeTask(task);
+            return result;
+        } finally {
+            safetyGuard.endTask();
+            isRunning.set(false);
+            // Every way out of a task (done, stuck, error, refused, aborted) reports exactly once
+            for (AgentListener l : listeners) l.onFinished(result);
+        }
+    }
+
+    private AgentResult executeTask(String task) {
         String history = "";
         String lastFingerprint = null;
         ActionRequest lastResponse = null;
@@ -114,18 +129,21 @@ public class AgentController {
                 safetyGuard.checkOrThrow();
                 
                 for (AgentListener l : listeners) l.onIteration(i);
-                
+                currentStep = i;
+                currentReason = "";
+
                 // 1. OBSERVE
                 BufferedImage capture = screenCapturer.capture();
                 AnnotatedFrame frame = annotator.annotate(capture);
+                for (AgentListener l : listeners) l.onFrame(i, frame.annotatedImage(), frame.cols(), frame.rows());
                 
                 if (config.saveDebugFrames()) {
                     try {
-                        File runsDir = new File("runs");
+                        File runsDir = com.agent.config.AppPaths.runsDir();
                         if (!runsDir.exists()) runsDir.mkdirs();
                         File out = new File(runsDir, "step-" + i + "-" + System.currentTimeMillis() + ".png");
                         Files.write(out.toPath(), frame.toPng());
-                        System.out.println("Saved debug frame to " + out.getName());
+                        System.out.println("Saved debug frame to " + out.getAbsolutePath());
                     } catch (java.io.IOException e) {
                         System.err.println("Failed to save debug frame: " + e.getMessage());
                     }
@@ -210,8 +228,8 @@ public class AgentController {
                         if (com.agent.llm.UserMessages.isOllamaFallbackEligible(e)) {
                             exhaustedLocalModels.add(currentModel);
                             String nextLocalModel = null;
-                            if (config.fallbackModels() != null) {
-                                for (String fb : config.fallbackModels()) {
+                            if (config.ollamaFallbackModels() != null) {
+                                for (String fb : config.ollamaFallbackModels()) {
                                     if (!exhaustedLocalModels.contains(fb)) {
                                         nextLocalModel = fb;
                                         break;
@@ -239,7 +257,8 @@ public class AgentController {
                                 // Needs explicit approval BEFORE any screenshot is encoded or sent to Google!
                                 boolean approved = requestApproval(
                                         "Ollama failed (" + userMsg + "). Allow fallback to Google Gemini? Screenshots will be sent to Google.",
-                                        "Allow fallback to Google Gemini? Screenshots will be sent to Google."
+                                        "Allow fallback to Google Gemini? Screenshots will be sent to Google.",
+                                        ApprovalKind.CLOUD_FALLBACK
                                 );
 
                                 if (approved) {
@@ -279,7 +298,8 @@ public class AgentController {
                     reason = reason.substring(0, 120) + "...";
                 }
                 for (AgentListener l : listeners) l.onReason(reason);
-                
+                currentReason = reason;
+
                 // Append thought to history
                 history += "Model thought: " + reason + "\n";
                 
@@ -309,14 +329,21 @@ public class AgentController {
                     for (AgentListener l : listeners) l.onAction(actionDesc.toString());
                     
                     boolean isRisky = item.risky != null && item.risky;
-                    if (isRisky || config.confirmAll()) {
-                        boolean approved = requestApproval(actionDesc.toString(), "Allow action?");
+                    // WIN-key shortcuts (e.g. WIN+R) can start any program, bypassing the app
+                    // allowlist, so they always need approval whatever the model or settings say.
+                    boolean forced = item.usesWindowsKey();
+                    if (forced || config.confirmAll() || (isRisky && config.confirmRiskyActions())) {
+                        String label = forced ? "Allow Windows-key shortcut?" : "Allow action?";
+                        ApprovalKind kind = forced ? ApprovalKind.WINDOWS_KEY : (isRisky ? ApprovalKind.RISKY : ApprovalKind.CONFIRM_ALL);
+                        boolean approved = requestApproval(actionDesc.toString(), label, kind);
                         if (!approved) {
                             System.out.println("Action refused by user (or timed out).");
+                            for (AgentListener l : listeners) l.onActionResult(false, 0, "Denied");
                             return AgentResult.ABORTED;
                         }
                     }
-                    
+
+                    long actionStart = System.currentTimeMillis();
                     try {
                         switch (item.type) {
                             case CLICK_MARK:
@@ -353,16 +380,20 @@ public class AgentController {
                                 executionEngine.waitSeconds(item.seconds != null ? item.seconds : 1.0);
                                 break;
                             case DONE:
-                                for (AgentListener l : listeners) l.onFinished(AgentResult.DONE);
+                                for (AgentListener l : listeners) l.onActionResult(true, 0, item.message);
                                 return AgentResult.DONE;
                             case FAIL:
-                                for (AgentListener l : listeners) l.onFinished(AgentResult.FAILED);
+                                for (AgentListener l : listeners) l.onActionResult(false, 0, item.message);
                                 return AgentResult.FAILED;
                         }
                         history += "Executed: " + actionDesc.toString() + "\n";
                         safetyGuard.incrementActions();
-                        
+                        long took = System.currentTimeMillis() - actionStart;
+                        for (AgentListener l : listeners) l.onActionResult(true, took, null);
+
                     } catch (Exception e) {
+                        long took = System.currentTimeMillis() - actionStart;
+                        for (AgentListener l : listeners) l.onActionResult(false, took, e.getMessage());
                         System.err.println("Action execution failed: " + e.getMessage());
                         if (e.getMessage() != null && e.getMessage().contains("FOCUS_LOST")) {
                             focusLostCount++;
@@ -384,29 +415,46 @@ public class AgentController {
                 if (!config.dryRun()) {
                     executionEngine.waitSeconds(0.7);
                 } else {
-                    for (AgentListener l : listeners) l.onFinished(AgentResult.DRY_RUN_COMPLETE);
                     return AgentResult.DRY_RUN_COMPLETE;
                 }
             }
-            
-            for (AgentListener l : listeners) l.onFinished(AgentResult.MAX_ITERATIONS);
+
             return AgentResult.MAX_ITERATIONS;
-            
+
         } catch (RuntimeException e) {
             if (e.getMessage() != null && e.getMessage().contains("AgentAbortedException")) {
-                for (AgentListener l : listeners) l.onFinished(AgentResult.ABORTED);
                 return AgentResult.ABORTED;
             }
-            for (AgentListener l : listeners) l.onFinished(AgentResult.ERROR);
+            for (AgentListener l : listeners) l.onWarning("Task stopped: " + e.getMessage());
             e.printStackTrace();
             return AgentResult.ERROR;
-        } finally {
-            safetyGuard.endTask();
-            isRunning.set(false);
         }
     }
 
-    private boolean requestApproval(String actionDesc, String labelText) {
+    /** Escapes text for display inside a Swing HTML label, so model output cannot inject markup. */
+    static String escapeHtml(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder(s.length());
+        for (char c : s.toCharArray()) {
+            switch (c) {
+                case '<': sb.append("&lt;"); break;
+                case '>': sb.append("&gt;"); break;
+                case '&': sb.append("&amp;"); break;
+                case '"': sb.append("&quot;"); break;
+                case '\'': sb.append("&#39;"); break;
+                case '\n': sb.append("<br>"); break;
+                default: sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    /** Why an approval is being asked; decides the wording and styling of the overlay. */
+    public enum ApprovalKind { RISKY, WINDOWS_KEY, CONFIRM_ALL, CLOUD_FALLBACK }
+
+    static final int APPROVAL_TIMEOUT_SECONDS = 30;
+
+    private boolean requestApproval(String actionDesc, String labelText, ApprovalKind kind) {
         if (approvalProvider != null) {
             for (AgentListener l : listeners) l.onApprovalRequested(actionDesc);
             return approvalProvider.requestApproval(actionDesc, labelText);
@@ -414,28 +462,26 @@ public class AgentController {
         if (config.dryRun()) {
             for (AgentListener l : listeners) l.onApprovalRequested(actionDesc + " [y/N]");
             System.out.print(actionDesc + " [y/N]: ");
-            String ans = scanner.nextLine().trim().toLowerCase();
-            return ans.equals("y") || ans.equals("yes");
+            try {
+                String ans = scanner.nextLine().trim().toLowerCase();
+                return ans.equals("y") || ans.equals("yes");
+            } catch (java.util.NoSuchElementException | IllegalStateException noInput) {
+                // No console (e.g. started without a terminal): nobody can answer, so deny
+                System.out.println();
+                for (AgentListener l : listeners) l.onWarning("No console input available to approve the action. Denied.");
+                return false;
+            }
         } else {
             for (AgentListener l : listeners) l.onApprovalRequested(actionDesc);
             java.awt.Toolkit.getDefaultToolkit().beep();
-            javax.swing.JFrame approvalFrame = new javax.swing.JFrame("Agent Action Approval");
-            approvalFrame.setUndecorated(true);
-            approvalFrame.setAlwaysOnTop(true);
-            approvalFrame.setFocusableWindowState(false);
-            javax.swing.JLabel label = new javax.swing.JLabel("<html><div style='padding:10px; font-size:14pt; border:2px solid red; background:black; color:white; text-align:center;'>"
-                    + "<b>" + labelText + "</b><br>"
-                    + (labelText.equals(actionDesc) ? "" : actionDesc + "<br>") + "<br>"
-                    + "Ctrl+Alt+Shift+Y = allow<br>"
-                    + "Ctrl+Alt+Shift+N = deny (auto-deny in 30s)</div></html>");
-            approvalFrame.add(label);
-            approvalFrame.pack();
-            java.awt.Dimension screenSize = java.awt.Toolkit.getDefaultToolkit().getScreenSize();
-            approvalFrame.setLocation((screenSize.width - approvalFrame.getWidth()) / 2, 0);
-            approvalFrame.setVisible(true);
+            // Focus-free bar at the top of the screen; answered with the global hotkeys
+            com.agent.gui.ApprovalOverlay overlay = com.agent.gui.ApprovalOverlay.show(new com.agent.gui.ApprovalOverlay.Request(
+                    kind, labelText, actionDesc, currentReason,
+                    currentStep > 0 ? "Step " + currentStep + " of " + config.maxIterations() : "",
+                    APPROVAL_TIMEOUT_SECONDS));
 
-            boolean approved = safetyGuard.waitForApproval(30000);
-            approvalFrame.dispose();
+            boolean approved = safetyGuard.waitForApproval(APPROVAL_TIMEOUT_SECONDS * 1000L);
+            overlay.close();
 
             if (approved) {
                 long waitStart = System.currentTimeMillis();

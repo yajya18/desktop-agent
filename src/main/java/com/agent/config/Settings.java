@@ -8,7 +8,7 @@ import java.util.Arrays;
 import java.util.List;
 
 public class Settings {
-    private static final File FILE = new File(System.getenv("APPDATA") + "\\DesktopAgent\\settings.json");
+    private static final File FILE = AppPaths.file("settings.json");
     private static final ObjectMapper mapper = new ObjectMapper()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
@@ -35,6 +35,8 @@ public class Settings {
     public double ollamaTemperature = 0.2;
     public boolean allowCloudFallback = false;
     public boolean ollamaRemoteConfirmed = false;
+    /** Local models to try when the Ollama model is missing or too big (separate from the Gemini fallbacks). */
+    public List<String> ollamaFallbackModels = Arrays.asList();
 
     public static Settings load() {
         if (FILE.exists()) {
@@ -43,7 +45,12 @@ public class Settings {
                 // Validate
                 s.maxIterations = Math.max(1, Math.min(10, s.maxIterations));
                 if (s.model == null || s.model.isEmpty()) s.model = "gemini-3.5-flash";
-                if (s.grid == null || s.grid.isEmpty()) s.grid = "16x9";
+                try {
+                    com.agent.vision.SetOfMarksAnnotator.parseGrid(s.grid);
+                } catch (IllegalArgumentException badGrid) {
+                    System.err.println("Warning: invalid grid in settings.json, using 16x9.");
+                    s.grid = "16x9";
+                }
                 if (s.thinkingLevel == null || s.thinkingLevel.isEmpty()) s.thinkingLevel = "low";
                 if (s.provider == null || s.provider.isEmpty()) s.provider = "gemini";
                 if (s.ollamaUrl == null || s.ollamaUrl.isEmpty()) s.ollamaUrl = "http://localhost:11434";
@@ -53,6 +60,8 @@ public class Settings {
                 if (s.ollamaRequestTimeoutSeconds <= 0) s.ollamaRequestTimeoutSeconds = 300;
                 if (s.ollamaMaxImageWidth <= 0) s.ollamaMaxImageWidth = 1024;
                 if (s.ollamaTemperature < 0) s.ollamaTemperature = 0.2;
+                if (s.fallbackModels == null) s.fallbackModels = Arrays.asList();
+                if (s.ollamaFallbackModels == null) s.ollamaFallbackModels = Arrays.asList();
                 return s;
             } catch (IOException e) {
                 System.err.println("Warning: failed to load settings.json. Using defaults.");
