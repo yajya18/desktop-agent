@@ -1,90 +1,167 @@
-# Desktop Agent - User Guide
+# Desktop Agent: User Guide
 
-Welcome to Desktop Agent! This application uses Google's Gemini Vision AI to safely navigate your desktop, click buttons, and type text to accomplish tasks you give it.
+You type a task such as "Open Calculator and work out 18% of 240". Desktop Agent takes a screenshot, sends it to a vision model, and then moves the mouse and types to carry out the task. It repeats this until the task is done, the model gives up, or you stop it. It runs on Windows only.
 
-## Getting Started
+## 1. What you need
 
-1. **Get an API Key**:
-   - Go to [Google AI Studio](https://aistudio.google.com/apikey).
-   - Sign in with your Google account and click **Create API Key**.
-   - Copy the key.
+- Windows 10 or 11
+- JDK 17 or newer, and Maven 3.x (to build the app once)
+- Either a free Google Gemini API key, or Ollama with a vision model (see section 3)
 
-2. **First Run**:
-   - Double-click the `DesktopAgent` application.
-   - You will be greeted by the first-run setup screen.
-   - Paste your API key into the field and click **Check key**.
-   - Read and accept the privacy notice, then click **Save & Continue**.
+## 2. Get and build the app
 
-## Running a Task
+The repository doesn't include a ready-made program, so build it once:
 
-1. Type your desired instruction in the **Task** box (e.g., "Open Notepad and type Hello World").
-2. Before clicking Start, ensure the window or app you want the agent to use is visible or easily reachable.
-3. Click **Start**.
-4. The app will show a 3-second countdown and then disappear. **Do not move your mouse** while the agent is working!
-5. The agent will take screenshots, analyze them, and move your mouse or type automatically.
-6. When finished, the window will pop back up.
-
-## Safety & Stopping
-
-The agent is designed with strict safety guardrails.
-
-* **Panic Key**: At any time, press **`Ctrl + Alt + Shift + Q`**. This will instantly abort the agent and stop all mouse/keyboard actions.
-* **Tray Icon**: While the agent is running, you can right-click the blue tray icon in your Windows taskbar and select **Stop Task**.
-* **Approvals**: For risky actions (like pressing Enter, Delete, or saving files), a red overlay will appear.
-  * Press **`Ctrl + Alt + Shift + Y`** to Allow.
-  * Press **`Ctrl + Alt + Shift + N`** to Deny.
-
-## Privacy Notice
-**Screenshots of your screen are sent to Google.** On the free API tier, Google may use these images to improve its models.
-* **Do not use this app on screens containing passwords, bank details, or private messages.**
-* Always close sensitive windows before running a task.
-
-## What the App Cannot Do
-* **Administrator Windows**: The agent cannot interact with windows running as Administrator (e.g., Task Manager or UAC prompts) unless you run the agent itself as an Administrator.
-* **Multiple Monitors**: The agent currently only sees and interacts with your primary monitor.
-* **Tiny Targets**: Very small icons or text might be misclicked.
-* **Passwords**: The agent cannot bypass security screens or solve captchas.
-
-## Common Errors
-* **"Key rejected by Google"**: Your API key was mistyped or revoked. Go to `File -> Change API Key`.
-* **"Safety hotkey could not start"**: Your antivirus might be blocking the app from reading the keyboard. The app will disable live tasks to protect you.
-* **"Action blocked by Focus Checker"**: You accidentally clicked into the agent's own window or a terminal while it was trying to type. The agent will retry.
-
-## Using a Local Model (Ollama)
-
-Desktop Agent supports running vision models locally on your PC using **Ollama** instead of sending screenshots to Google Gemini.
-
-> **Testing Status**: The Ollama provider has been tested against a simulated server, and testing with a real model is still pending. (I will update this line myself after testing.)
-
-### What is Ollama?
-Ollama is a separate, open-source program that runs large language and vision models directly on your local machine. When using Ollama on `localhost`:
-* **Complete Privacy**: Screenshots stay on your PC and are never sent to Google or external cloud servers.
-* **No API Key**: No accounts or cloud API keys are required.
-
-### 1. Install Ollama
-Download and install the Windows version from [ollama.com](https://ollama.com). Ensure the Ollama app is running in your Windows system tray.
-
-### 2. Download a Vision Model
-To automate desktop tasks, Desktop Agent requires a **vision-capable** model.
-Open a terminal (PowerShell or Command Prompt) and run:
 ```powershell
-ollama pull <model>
+git clone https://github.com/yajya18/desktop-agent.git
+cd desktop-agent
+mvn clean package
 ```
-Visit [ollama.com/library](https://ollama.com/library) and filter for models with vision support to find available options. Do not use text-only models, as the agent relies on visual screenshot analysis.
 
-### 3. Choosing Ollama in the App
-* **First Run**: Choose **Local Ollama (runs on this PC, no key)** on the setup screen. Click **Check connection** to verify Ollama is reachable, pick your downloaded vision model from the dropdown, accept the local privacy notice, and click **Save & Continue**.
-* **Existing Installation**: Open `File -> Settings`, select the **General** tab to change the Active Provider to `Ollama`, and configure your settings on the **Local Ollama** tab.
+This creates `target\desktop-agent.jar` and `target\jnativehook-2.2.2.jar`. **Keep both files in the same folder.** The second one powers the emergency-stop hotkey.
 
-### Expectations & Performance
-* **Accuracy & Speed**: Local models running on consumer hardware are typically slower and less accurate than large cloud models like Gemini.
-* **Hardware Requirements**: Local vision models require a capable PC or dedicated GPU for practical inference speeds.
-* **Cold Starts**: The first step of a task will take significantly longer because Ollama must load the model weights into memory. The app will notify you: *"Loading the model, the first step can take a while."*
-* **Remote URLs**: If you point Desktop Agent to an Ollama server running on another PC on your local network (non-loopback IP/hostname), screenshots will travel across the local network to that machine. The app displays an explicit warning and requires confirmation before connecting to remote hosts.
+**Optional: a normal Windows app.** `package-windows.ps1` builds `dist\DesktopAgent\` with its own Java runtime and no console window. It needs a JDK 21 or newer that includes `jpackage`. The script looks for JDK 21 in a few default install locations, so on another PC set `JAVA_HOME` to your own JDK first.
 
-### Troubleshooting Friendly Error Messages
-* **"Ollama isn't running. Start the Ollama app and try again."**: The Ollama service is stopped or port 11434 is blocked. Launch the Ollama app from the Start menu or run `ollama serve` in a terminal.
-* **"Model '<name>' isn't installed. Run: ollama pull <name>"**: The configured model has not been downloaded yet. Run the exact `ollama pull` command indicated in a terminal.
-* **"This model is too large for this PC. Choose a smaller model."**: Your system ran out of RAM or GPU VRAM trying to allocate the model. Choose a smaller model or one with higher quantization from [ollama.com/library](https://ollama.com/library).
-* **"The local model took too long. Try a smaller model, a smaller image width, or raise the timeout."**: Model inference exceeded the request timeout. You can increase the timeout in `Settings -> Local Ollama`, decrease the maximum image width, or switch to a faster model.
-* **"Ollama model output was truncated. Try a simpler task or smaller prompt."**: The model exceeded its generation token limit before finishing a valid action response.
+## 3. Choose where screenshots go
+
+| | Google Gemini | Ollama |
+|---|---|---|
+| Screenshots | **Sent to Google** | **Stay on your PC** |
+| Quality | Faster, more accurate | Slower, less accurate |
+| You need | A free key from [Google AI Studio](https://aistudio.google.com/apikey) | [Ollama](https://ollama.com), then `ollama pull <vision-model>` |
+
+For Ollama the model must be able to see images; text-only models won't work. Find options at [ollama.com/library](https://ollama.com/library).
+
+> **Testing status:** the Ollama provider has been tested against a simulated server. Testing with a real model is still pending.
+
+## 4. First launch
+
+```powershell
+java -jar target\desktop-agent.jar
+```
+
+A setup screen asks where screenshots should go. It is skipped if the `GEMINI_API_KEY` environment variable is already set.
+
+**Gemini**
+1. Paste your key and click **Test key**.
+2. Tick "I understand screenshots of my screen go to Google".
+3. Leave **Remember this key on this PC** ticked to keep it. Untick it to use the key only until you close the app.
+4. Click **Continue**.
+
+**Ollama**
+1. Check the address (default `http://localhost:11434`) and click **Check**.
+2. Pick a model marked "(vision)".
+3. Tick the privacy box and click **Continue**.
+
+A remembered key is encrypted with your Windows login and stored in `%APPDATA%\DesktopAgent`.
+
+## 5. Your first run: try Dry run
+
+On the **Ready** screen, tick **Dry run**. The window stays open and nothing is clicked or typed.
+
+1. Type a task, for example `Open Notepad and type hello`.
+2. Press Enter or click **Start**.
+3. You'll see one step: what the model saw and what it would do.
+
+Then untick Dry run for a real run:
+
+1. Click **Start**. A 3-second countdown ("Hands off the mouse") appears. Press Esc to cancel.
+2. The window minimizes and the agent works. **Don't touch the mouse or keyboard.**
+3. When it finishes, the window comes back with a result banner.
+
+## 6. While it runs
+
+- **Run timeline:** one block per step, showing the model's reason, each action (with a tick and timing once done) and a thumbnail of the gridded screenshot the model saw. **Raw log** switches to plain text.
+- **Safety panel (right side):** shows Live or Dry run, the stop keys, meters for steps, actions and time, what it asks before doing, and the apps it may open.
+- **Result banner:** shows how the run ended, with **New task** and **Run again**.
+- **Ready screen:** also shows a card for your last run.
+
+## 7. Staying in control
+
+| Key | What it does |
+|---|---|
+| **Ctrl+Alt+Shift+Q** | Stops everything immediately, even when minimized |
+| **Ctrl+Alt+Shift+Y** | Allow the action being asked about |
+| **Ctrl+Alt+Shift+N** | Deny it |
+
+- The orange **Stop** button replaces Start while a task runs. The tray icon's **Stop task** also works.
+- Before a risky action, a dark bar appears at the top of the screen showing the action and why. It denies itself after 30 seconds.
+- **Windows-key shortcuts** (such as WIN+R) always ask for approval, because they can start any program.
+- The agent can only launch these apps: `notepad`, `calc`, `mspaint`, `chrome`, `msedge`, `explorer`.
+- Each task stops by itself after the step, action or time limit.
+
+## 8. Writing good tasks
+
+- Keep it to a few steps and name the app: "In Notepad, type my address and save it as address.txt on the Desktop".
+- Close private windows first. The model sees everything on your screen.
+- **Never** ask it to log in, pay, or delete important files, and don't run it where passwords or private messages are visible.
+
+## 9. Settings
+
+Open the gear menu and choose **Settings**.
+
+- **General:** model provider, grid size (default 16x9), and whether to save each screenshot to disk.
+- **Safety:** most steps per task (1 to 10), whether to ask before risky actions or before every action, and a hotkey reference.
+- **Google Gemini:** model, backup models (used when the daily quota runs out), time limit per task and thinking level.
+- **Local Ollama:** server address, vision model, backup local models, context window, wait per step, screenshot width, temperature, and an optional Gemini fallback. The fallback is off by default and always asks first.
+
+The gear menu also has **Provider and API key**, **Open logs folder**, **Forget saved API key** and **Delete all my data**.
+
+## 10. Free-tier limits
+
+Each step is one Gemini call. By default the app waits 6 seconds between calls and stops using a model after 20 calls in a day. A task usually takes 2 to 8 calls, so a free key covers a handful of tasks per day. The status bar at the bottom shows today's count. If you run out, add a backup model in Settings or try again tomorrow.
+
+## 11. Command line (optional)
+
+```powershell
+java -jar target\desktop-agent.jar --task "Open Notepad and type hello"
+java -jar target\desktop-agent.jar --dry-run --task "Open Calculator"
+java -jar target\desktop-agent.jar --provider ollama --ollama-model llama3.2-vision --task "Open Notepad"
+```
+
+- Run `--help` for every option. Handy ones are `--confirm-all`, `--max-iterations`, `--grid` and `--check-ollama`.
+- Without `--task` you get an interactive prompt. Type `exit` to quit.
+- Bad numbers (for example `--timeout-seconds 2m`) are rejected with an error.
+- The exit code is 0 if the task finished (or a dry run completed) and 1 otherwise.
+
+You can also keep defaults in a `config.local.properties` file in the folder you run from. Keys include `gemini.api.key`, `agent.provider`, `max.iterations`, `timeout.seconds` and `app.allowlist`.
+
+## 12. Where things are stored
+
+Everything is in `%APPDATA%\DesktopAgent`:
+
+| Item | What it is |
+|---|---|
+| `key.bin` | Your encrypted API key |
+| `settings.json` | Your settings |
+| `usage.json` | Daily Gemini call counts |
+| `logs\` | App logs (`logs\api\` keeps the latest 200 raw Gemini request and response files) |
+| `runs\` | Saved screenshots, only if you turned that on |
+
+Only one copy of the app can run at a time. To remove everything, use **Delete all my data** in the gear menu.
+
+## 13. Privacy
+
+**With Gemini, screenshots of your screen are sent to Google.** On the free tier, Google may use them to improve its products. With Ollama on this PC, they stay on your PC. If you point Ollama at another computer, screenshots travel over your network to it, and the app asks you to confirm that first.
+
+## 14. Troubleshooting
+
+| You see | What to do |
+|---|---|
+| "Safety hotkey could not start" | Antivirus is probably blocking the keyboard hook. Live runs stay disabled, but Dry run still works. |
+| "Google rejected this key" | Copy the whole key again from Google AI Studio. |
+| "Your free quota … is used up" | Wait until tomorrow, pick another model, or add a backup model in Settings. |
+| "Ollama isn't running" | Start the Ollama app, then click **Check** in Settings. |
+| "Model isn't installed" | Run the `ollama pull …` command shown in the message. |
+| "Too large for this PC" or "took too long" | Use a smaller model, lower the screenshot width, or raise the wait per step. |
+| "Action blocked by Focus Checker" | You clicked into the agent's own window or a terminal while it was typing. It retries; stay hands-off. |
+| It clicks the wrong thing | Name the app, use a bigger target, or try a finer grid. |
+| Result says "Stuck" | The screen stopped changing. Rephrase the task or split it up. |
+| "Desktop Agent is already running" | Close the other copy first. |
+
+## 15. What it can't do
+
+- It only sees your **primary monitor**.
+- It can't control windows running as **Administrator** (Task Manager, UAC prompts) unless you run the agent as Administrator too.
+- Very small icons and text are easy to miss.
+- It can't solve captchas or get past security screens.

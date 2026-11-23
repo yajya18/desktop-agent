@@ -10,7 +10,7 @@ Use this checklist when validating the `dist/DesktopAgent` packaged application 
 
 ### First-Run & Key Validation
 - [ ] The First-Run Setup dialog appears.
-- [ ] **Empty Key**: Clicking "Check key" with an empty field shows "Please enter a key first".
+- [ ] **Empty Key**: Clicking "Test key" with an empty field shows "Paste a key first."
 - [ ] **Wrong Key**: Entering junk and checking shows "Key rejected by Google".
 - [ ] **No Internet**: Disconnect Wi-Fi, click Check, verify it says "Can't reach Google. Check internet."
 - [ ] **Valid Key**: Reconnect, enter a valid key, Check, verify it says "Valid key!".
@@ -38,7 +38,7 @@ Use this checklist when validating the `dist/DesktopAgent` packaged application 
 ### Local Ollama Provider Testing
 - [ ] **1. Ollama Not Running**:
   - Stop/close Ollama (or test before installing).
-  - Open `File -> Provider & API Key Setup` (or first-run screen) and choose **Local Ollama**.
+  - Open the gear menu and choose `Provider and API key` (or use the first-run screen), then choose **Ollama**.
   - Click **Check connection**: verify it reports `"Ollama isn't running. Start the Ollama app and try again."` and runs no action.
 - [ ] **2. Ollama Running but No Model**:
   - Start Ollama with no vision model pulled yet.
@@ -69,7 +69,7 @@ Use this checklist when validating the `dist/DesktopAgent` packaged application 
   - Verify `"Calls today"` reappears in the status bar and Gemini tasks continue to work normally.
 
 ### Uninstallation
-- [ ] Go to `File -> Uninstall / Delete my data`.
+- [ ] Open the gear menu and choose `Delete all my data`.
 - [ ] Confirm the deletion.
 - [ ] Verify the app exits.
 - [ ] Open Explorer and navigate to `%APPDATA%`. Verify the `DesktopAgent` folder is completely gone.

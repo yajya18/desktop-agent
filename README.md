@@ -11,9 +11,12 @@ A Java 17+ desktop automation agent for Windows that uses the Gemini vision mode
 
 ## Setup
 
+For a step-by-step walkthrough of the app window, see [USER_GUIDE.md](USER_GUIDE.md).
+
 1. **Get an API Key**: Obtain a free-tier API key from Google AI Studio.
-2. **Set the Environment Variable**:
-   Open a terminal and run:
+2. **Provide the key** in one of two ways:
+   - **GUI:** just launch `java -jar target/desktop-agent.jar`; the setup screen lets you paste the key and keep it encrypted on this PC. No environment variable is needed.
+   - **Command line:** set the environment variable. Open a terminal and run:
    ```cmd
    setx GEMINI_API_KEY "your_api_key_here"
    ```
