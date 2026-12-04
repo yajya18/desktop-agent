@@ -16,7 +16,7 @@ public class Settings {
     public List<String> fallbackModels = Arrays.asList();
     public String grid = "16x9";
     public int maxIterations = 8;
-    public int timeoutSeconds = 120;
+    public int timeoutSeconds = 300; // a slow Gemini reply can take a minute per step
     public int minCallInterval = 6;
     public int dailyQuotaSoftLimit = 20;
     public boolean confirmRiskyActions = true;

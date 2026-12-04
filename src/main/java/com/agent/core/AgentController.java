@@ -186,10 +186,12 @@ public class AgentController {
                     }
                     String imagePayload = (currentProvider == com.agent.llm.Provider.OLLAMA) ? frame.toBase64Jpeg(0.85f) : frame.toBase64Png();
                     response = llmClient.generateContent(sysPrompt, taskPrompt, imagePayload);
-                    safetyGuard.checkOrThrow();
+                    // Count the call before the limit check: a reply that arrives after the
+                    // time limit still used up quota.
                     if (currentProvider == com.agent.llm.Provider.GEMINI) {
                         usageTracker.recordCall(currentModel);
                     }
+                    safetyGuard.checkOrThrow();
                 } catch (Exception e) {
                     if (safetyGuard.isStopRequested() || (e.getMessage() != null && e.getMessage().contains("AgentAbortedException"))) {
                         throw new RuntimeException("AgentAbortedException: Stop requested.");
